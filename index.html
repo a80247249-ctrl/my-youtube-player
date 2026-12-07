@@ -95,6 +95,26 @@
       input { flex-basis: 100%; }
       button { flex: 1; }
     }
+
+    main { max-width: 1100px; }
+    textarea { flex: 1 1 100%; min-width: 0; resize: vertical; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+    textarea[aria-invalid="true"] { border-color: var(--error); }
+    textarea:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    #screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
+    button:disabled { opacity: .4; cursor: default; }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    #fav[aria-pressed="true"] { color: #ff5c66; border-color: var(--red); }
+    .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 20px; align-items: start; }
+    section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+    h2 { font-size: 1.1rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+    ul { list-style: none; max-height: 380px; overflow-y: auto; }
+    li { display: flex; gap: 8px; align-items: center; padding: 4px; border-radius: 8px; }
+    li.active { box-shadow: inset 3px 0 var(--red); background: var(--bg); }
+    li.empty { color: var(--muted); }
+    .item { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; text-align: left; background: none; border: 0; padding: 4px; font-weight: 400; font-size: .9rem; }
+    .item img { width: 80px; aspect-ratio: 16/9; object-fit: cover; border-radius: 4px; }
+    .item span { overflow-wrap: anywhere; }
+    .small { padding: 6px 10px; font-size: .85rem; }
   </style>
 </head>
 <body>
@@ -109,26 +129,64 @@
       <p>Your video will appear here.</p>
     </div>
 
+    <div class="controls">
+      <button type="button" class="clear" id="prev">Previous</button>
+      <button type="button" class="clear" id="next">Next</button>
+      <button type="button" class="clear" id="fav" aria-pressed="false">♡ Favorite</button>
+    </div>
+
     <form id="form" novalidate>
-      <label for="link">YouTube video link</label>
+      <label for="link">YouTube video links</label>
       <div class="row">
-        <input type="url" id="link" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+        <textarea id="link" rows="3" placeholder="Paste one link, or several on separate lines" autocomplete="off"></textarea>
         <button type="submit" class="play">Play Video</button>
+        <button type="button" class="clear" id="add">Add to Playlist</button>
         <button type="button" class="clear" id="clear">Clear</button>
       </div>
       <p id="message" role="alert"></p>
     </form>
 
+    <div class="lists">
+      <section><h2>Playlist</h2><ul id="playlist"></ul></section>
+      <section><h2>Favorites</h2><ul id="favorites"></ul></section>
+      <section><h2>Watch history <button type="button" class="clear small" id="clearHistory">Clear History</button></h2><ul id="history"></ul></section>
+    </div>
+
     <footer>Videos play in the official YouTube embedded player. Some owners don’t allow their videos to play on other websites.</footer>
   </main>
 
   <script>
-    const form = document.getElementById("form");
-    const input = document.getElementById("link");
-    const screen = document.getElementById("screen");
-    const message = document.getElementById("message");
+    const $ = id => document.getElementById(id);
+    const form = $("form"), input = $("link"), screen = $("screen"), message = $("message");
     const emptyScreen = screen.innerHTML;
+    const KEY = "myYouTubePlayer";
+    const isId = id => /^[A-Za-z0-9_-]{11}$/.test(id || "");
+    let data = { playlist: [], favorites: [], history: [] };
+    let current = null;      // ID of the video on screen
+    let position = -1;       // its place in the playlist
+    let player = null;
+    let ready = false;
 
+    // ---------- Saving and loading ----------
+    function load() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+        for (const name in data) {
+          if (Array.isArray(saved[name])) data[name] = saved[name].filter(v => v && isId(v.id));
+        }
+      } catch (error) {
+        message.textContent = "Saved lists could not be read in this browser.";
+      }
+    }
+    function save() {
+      try {
+        localStorage.setItem(KEY, JSON.stringify(data));
+      } catch (error) {
+        message.textContent = "This browser is blocking storage, so changes won’t be saved.";
+      }
+    }
+
+    // ---------- Reading links ----------
     // Returns the 11-character video ID, or null if the link is not valid
     function getVideoId(text) {
       let value = text.trim();
@@ -163,53 +221,226 @@
       input.setAttribute("aria-invalid", "true");
       input.focus();
     }
-
     function clearError() {
       message.textContent = "";
       input.removeAttribute("aria-invalid");
     }
-
-    function playVideo(id) {
-      const player = document.createElement("iframe");
-      player.title = "YouTube video player";
-      player.referrerPolicy = "strict-origin-when-cross-origin";
-      player.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen; web-share";
-      player.allowFullscreen = true;
-      player.src = "https://www.youtube.com/embed/" + id + "?autoplay=1&rel=0";
-      screen.replaceChildren(player);
+    // Returns a list of video IDs, or null if anything is wrong
+    function readLinks() {
+      clearError();
+      const links = input.value.split(/\s+/).filter(Boolean);
+      if (!links.length) {
+        showError("The box is empty. Paste a YouTube video link first.");
+        return null;
+      }
+      const ids = links.map(getVideoId);
+      const bad = links.filter((link, i) => !ids[i]);
+      if (bad.length) {
+        showError("Not a valid YouTube video link: " + bad.join(", ") + ". Fix or remove it and try again.");
+        return null;
+      }
+      return [...new Set(ids)];
     }
 
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
+    // ---------- Lists ----------
+    function titleOf(id) {
+      const all = [...data.playlist, ...data.favorites, ...data.history];
+      const found = all.find(v => v.id === id && v.title);
+      return found ? found.title : "Video " + id;
+    }
+    const entry = id => ({ id: id, title: titleOf(id) });
+
+    function addToPlaylist(ids) {
+      ids.forEach(id => {
+        if (!data.playlist.some(v => v.id === id)) data.playlist.push(entry(id));
+      });
+    }
+    function remember(id) {
+      const item = entry(id);
+      data.history = [item, ...data.history.filter(v => v.id !== id)].slice(0, 30);
+      save();
+      render();
+    }
+    function drawList(name, emptyText) {
+      const list = $(name);
+      list.replaceChildren();
+      if (!data[name].length) {
+        const li = document.createElement("li");
+        li.className = "empty";
+        li.textContent = emptyText;
+        list.append(li);
+      }
+      data[name].forEach((video, index) => {
+        const li = document.createElement("li");
+        if (video.id === current && (name !== "playlist" || index === position)) li.className = "active";
+
+        const play = document.createElement("button");
+        play.type = "button";
+        play.className = "item";
+        const img = document.createElement("img");
+        img.src = "https://i.ytimg.com/vi/" + video.id + "/mqdefault.jpg";
+        img.alt = "";
+        const text = document.createElement("span");
+        text.textContent = video.title;
+        play.append(img, text);
+        play.onclick = () => playVideo(video.id, name === "playlist" ? index : undefined);
+        li.append(play);
+
+        if (name !== "history") {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "clear small";
+          remove.textContent = "Remove";
+          remove.onclick = () => {
+            data[name].splice(index, 1);
+            if (name === "playlist") {
+              // Keep Next and Previous pointing at the right videos
+              if (index < position) position--;
+              else if (index === position) position -= 0.5;
+            }
+            save();
+            render();
+          };
+          li.append(remove);
+        }
+        list.append(li);
+      });
+    }
+    function render() {
+      drawList("playlist", "Add links to build your playlist.");
+      drawList("favorites", "Press the heart to save a video.");
+      drawList("history", "Videos you play appear here.");
+      const liked = data.favorites.some(v => v.id === current);
+      $("fav").textContent = liked ? "♥ Favorited" : "♡ Favorite";
+      $("fav").setAttribute("aria-pressed", liked);
+      $("fav").disabled = !current;
+      $("prev").disabled = position <= 0 || !data.playlist.length;
+      $("next").disabled = Math.floor(position) + 1 >= data.playlist.length;
+      $("clearHistory").disabled = !data.history.length;
+    }
+
+    // ---------- Official YouTube IFrame Player ----------
+    function playVideo(id, index) {
       clearError();
-
-      if (!input.value.trim()) {
-        showError("The box is empty. Paste a YouTube video link first.");
-        return;
-      }
-
-      const id = getVideoId(input.value);
-      if (!id) {
-        screen.innerHTML = emptyScreen;
-        showError("That isn’t a valid YouTube video link. Copy the link from YouTube and try again.");
-        return;
-      }
-
-      playVideo(id);
-
+      current = id;
+      position = index !== undefined ? index : data.playlist.findIndex(v => v.id === id);
+      if (ready) player.loadVideoById(id);
+      else if (!player) createPlayer();
+      remember(id);
       if (location.protocol === "file:") {
-        message.textContent = "You opened this file from your computer. If you see Error 153, publish it on GitHub Pages and it should play there.";
+        message.textContent = "Opened from your computer: if you see Error 153, test on your GitHub Pages address.";
+      }
+    }
+    function createPlayer() {
+      if (!window.YT || !YT.Player) {
+        message.textContent = "The YouTube player is still loading. If nothing plays, check your connection or ad blocker and refresh.";
+        return;
+      }
+      const holder = document.createElement("div");
+      screen.replaceChildren(holder);
+      const vars = { autoplay: 1, rel: 0, playsinline: 1 };
+      if (location.protocol !== "file:") vars.origin = location.origin;
+      player = new YT.Player(holder, {
+        videoId: current,
+        playerVars: vars,
+        events: {
+          onReady: () => {
+            ready = true;
+            // The choice may have changed while the player was loading
+            if (player.getVideoData().video_id !== current) player.loadVideoById(current);
+          },
+          onStateChange: event => {
+            if (event.data === YT.PlayerState.PLAYING) saveTitle();
+            if (event.data === YT.PlayerState.ENDED) step(1);
+          },
+          onError: () => {
+            message.textContent = "YouTube can’t play this video. It may be private, deleted or blocked on other websites.";
+          }
+        }
+      });
+    }
+    // Called automatically when YouTube’s script has loaded
+    function onYouTubeIframeAPIReady() {
+      if (current && !player) {
+        clearError();
+        createPlayer();
+      }
+    }
+    function saveTitle() {
+      const info = player.getVideoData();
+      if (!info || !info.title) return;
+      let changed = false;
+      for (const name in data) {
+        data[name].forEach(v => {
+          if (v.id === info.video_id && v.title !== info.title) {
+            v.title = info.title;
+            changed = true;
+          }
+        });
+      }
+      if (changed) { save(); render(); }
+    }
+    function step(direction) {
+      const index = direction > 0 ? Math.floor(position) + 1 : Math.ceil(position) - 1;
+      if (data.playlist[index]) playVideo(data.playlist[index].id, index);
+    }
+
+    // ---------- Buttons ----------
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const ids = readLinks();
+      if (!ids) return;
+      if (ids.length > 1) { addToPlaylist(ids); save(); }
+      playVideo(ids[0]);
+    });
+    $("add").onclick = () => {
+      const ids = readLinks();
+      if (!ids) return;
+      addToPlaylist(ids);
+      if (position < 0) position = data.playlist.findIndex(v => v.id === current);
+      input.value = "";
+      save();
+      render();
+    };
+    // Enter plays, Shift + Enter starts a new line
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        form.requestSubmit();
       }
     });
-
-    document.getElementById("clear").addEventListener("click", function () {
+    input.addEventListener("input", clearError);
+    $("clear").onclick = () => {
       input.value = "";
+      if (player) player.destroy();
+      player = null;
+      ready = false;
+      current = null;
+      position = -1;
       screen.innerHTML = emptyScreen;
       clearError();
+      render();
       input.focus();
-    });
+    };
+    $("prev").onclick = () => step(-1);
+    $("next").onclick = () => step(1);
+    $("fav").onclick = () => {
+      if (!current) return;
+      const liked = data.favorites.some(v => v.id === current);
+      if (liked) data.favorites = data.favorites.filter(v => v.id !== current);
+      else data.favorites.unshift(entry(current));
+      save();
+      render();
+    };
+    $("clearHistory").onclick = () => {
+      data.history = [];
+      save();
+      render();
+    };
 
-    input.addEventListener("input", clearError);
+    load();
+    render();
   </script>
+  <script src="https://www.youtube.com/iframe_api"></script>
 </body>
 </html>
