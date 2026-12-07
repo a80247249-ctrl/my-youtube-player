@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>My YouTube Player</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101014;
+      --panel: #1b1b22;
+      --line: #34343f;
+      --text: #f4f4f6;
+      --muted: #a6a6b3;
+      --red: #e5232e;
+      --red-dark: #b9151f;
+      --error: #ff8d93;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      padding: 32px 16px;
+    }
+    main { max-width: 860px; margin: 0 auto; }
+    header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+    .logo {
+      width: 46px; height: 32px; border-radius: 8px; background: var(--red);
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    .logo::after {
+      content: "";
+      border-left: 13px solid #fff;
+      border-top: 8px solid transparent;
+      border-bottom: 8px solid transparent;
+      margin-left: 3px;
+    }
+    h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); }
+    .intro { color: var(--muted); margin-bottom: 24px; }
+    .screen {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border: 1px solid var(--line);
+      border-bottom: 4px solid var(--red);
+      border-radius: 12px;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+    }
+    .screen p { color: var(--muted); padding: 16px; text-align: center; }
+    .screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    form {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 20px;
+      margin-top: 20px;
+    }
+    label { display: block; font-weight: 600; margin-bottom: 8px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input {
+      flex: 1 1 280px;
+      min-width: 0;
+      font: inherit;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    input[aria-invalid="true"] { border-color: var(--error); }
+    button {
+      font: inherit;
+      font-weight: 600;
+      color: var(--text);
+      border-radius: 8px;
+      padding: 12px 20px;
+      cursor: pointer;
+    }
+    .play { background: var(--red); border: 1px solid var(--red); }
+    .play:hover { background: var(--red-dark); }
+    .clear { background: transparent; border: 1px solid var(--line); }
+    .clear:hover { border-color: var(--red); }
+    input:focus-visible, button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    #message { color: var(--error); margin-top: 10px; min-height: 1.5em; }
+    footer { color: var(--muted); font-size: 0.9rem; margin-top: 20px; }
+    @media (max-width: 520px) {
+      body { padding: 20px 12px; }
+      form { padding: 14px; }
+      input { flex-basis: 100%; }
+      button { flex: 1; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="logo" aria-hidden="true"></span>
+      <h1>My YouTube Player</h1>
+    </header>
+    <p class="intro">Paste a YouTube link and watch it here.</p>
+
+    <div class="screen" id="screen">
+      <p>Your video will appear here.</p>
+    </div>
+
+    <form id="form" novalidate>
+      <label for="link">YouTube video link</label>
+      <div class="row">
+        <input type="url" id="link" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+        <button type="submit" class="play">Play Video</button>
+        <button type="button" class="clear" id="clear">Clear</button>
+      </div>
+      <p id="message" role="alert"></p>
+    </form>
+
+    <footer>Videos play in the official YouTube embedded player. Some owners don’t allow their videos to play on other websites.</footer>
+  </main>
+
+  <script>
+    const form = document.getElementById("form");
+    const input = document.getElementById("link");
+    const screen = document.getElementById("screen");
+    const message = document.getElementById("message");
+    const emptyScreen = screen.innerHTML;
+
+    // Returns the 11-character video ID, or null if the link is not valid
+    function getVideoId(text) {
+      let value = text.trim();
+      if (!/^https?:\/\//i.test(value)) value = "https://" + value;
+
+      let url;
+      try {
+        url = new URL(value);
+      } catch (error) {
+        return null;
+      }
+
+      const host = url.hostname.toLowerCase().replace(/^(www\.|m\.|music\.)/, "");
+      const parts = url.pathname.split("/").filter(Boolean);
+      let id = null;
+
+      if (host === "youtu.be") {
+        id = parts[0];
+      } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+        if (parts[0] === "watch") {
+          id = url.searchParams.get("v");
+        } else if (["shorts", "embed", "live"].includes(parts[0])) {
+          id = parts[1];
+        }
+      }
+
+      return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? id : null;
+    }
+
+    function showError(text) {
+      message.textContent = text;
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+    }
+
+    function clearError() {
+      message.textContent = "";
+      input.removeAttribute("aria-invalid");
+    }
+
+    function playVideo(id) {
+      const player = document.createElement("iframe");
+      player.title = "YouTube video player";
+      player.referrerPolicy = "strict-origin-when-cross-origin";
+      player.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen; web-share";
+      player.allowFullscreen = true;
+      player.src = "https://www.youtube.com/embed/" + id + "?autoplay=1&rel=0";
+      screen.replaceChildren(player);
+    }
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      clearError();
+
+      if (!input.value.trim()) {
+        showError("The box is empty. Paste a YouTube video link first.");
+        return;
+      }
+
+      const id = getVideoId(input.value);
+      if (!id) {
+        screen.innerHTML = emptyScreen;
+        showError("That isn’t a valid YouTube video link. Copy the link from YouTube and try again.");
+        return;
+      }
+
+      playVideo(id);
+
+      if (location.protocol === "file:") {
+        message.textContent = "You opened this file from your computer. If you see Error 153, publish it on GitHub Pages and it should play there.";
+      }
+    });
+
+    document.getElementById("clear").addEventListener("click", function () {
+      input.value = "";
+      screen.innerHTML = emptyScreen;
+      clearError();
+      input.focus();
+    });
+
+    input.addEventListener("input", clearError);
+  </script>
+</body>
+</html>
